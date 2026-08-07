@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""
+Multi-Platform Job Crawlers Unified CLI Orchestrator
+--------------------------------------------------
+Script CLI utama untuk menjalankan crawling lowongan pekerjaan di berbagai platform sekaligus:
+LinkedIn, Glints, Jobstreet, Indeed, Kalibrr, Dealls, KitaLulus, Karirhub Kemnaker, dan Kupu.
+"""
+
+import os
+import sys
+import argparse
+import logging
+from datetime import datetime
+
+import pandas as pd
+
+import config
+from linkedin_crawler import LinkedInJobCrawler
+from glints_crawler import GlintsJobCrawler
+from jobstreet_crawler import JobstreetCrawler
+from kalibrr_crawler import KalibrrCrawler
+from indeed_crawler import IndeedJobCrawler
+from dealls_crawler import DeallsJobCrawler
+from kitalulus_crawler import KitaLulusCrawler
+from karirhub_crawler import KarirhubCrawler
+from kupu_crawler import KupuJobCrawler
+
+# Setup Logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[logging.StreamHandler(sys.stdout)]
+)
+logger = logging.getLogger(__name__)
+
+PLATFORM_MAP = {
+    "linkedin": LinkedInJobCrawler,
+    "glints": GlintsJobCrawler,
+    "jobstreet": JobstreetCrawler,
+    "kalibrr": KalibrrCrawler,
+    "indeed": IndeedJobCrawler,
+    "dealls": DeallsJobCrawler,
+    "kitalulus": KitaLulusCrawler,
+    "karirhub": KarirhubCrawler,
+    "kupu": KupuJobCrawler
+}
+
+
+def run_multi_crawler(platforms, keywords, location, pages, details, time_filter=None, headful=False):
+    """Menjalankan crawler untuk daftar platform yang dipilih."""
+    all_combined_jobs = []
+
+    logger.info("=" * 65)
+    logger.info(f"STARTING MULTI-PLATFORM JOB CRAWLER FOR: {', '.join(p.upper() for p in platforms)}")
+    logger.info(f"Keywords: '{keywords}' | Location: '{location}' | Pages: {pages} | Details: {details}")
+    logger.info("=" * 65)
+
+    for platform_name in platforms:
+        crawler_cls = PLATFORM_MAP.get(platform_name.lower())
+        if not crawler_cls:
+            logger.warning(f"Unknown platform '{platform_name}'. Skipping...")
+            continue
+
+        logger.info(f"\n>>> Running Crawler for [{platform_name.upper()}] <<<")
+        try:
+            # Instantiate crawler
+            if platform_name in ["linkedin"]:
+                crawler = crawler_cls(keywords=keywords, location=location, time_filter=time_filter)
+            elif platform_name in ["glints", "indeed", "dealls", "kupu"]:
+                crawler = crawler_cls(keywords=keywords, location=location, headless=not headful)
+            else:
+                crawler = crawler_cls(keywords=keywords, location=location)
+
+            jobs = crawler.crawl(max_pages=pages, fetch_details=details)
+            crawler.save_data()
+            all_combined_jobs.extend(jobs)
+        except Exception as err:
+            logger.error(f"Error running crawler for {platform_name}: {err}")
+
+    logger.info("=" * 65)
+    logger.info(f"ALL PLATFORMS FINISHED. Total combined jobs collected: {len(all_combined_jobs)}")
+    logger.info("=" * 65)
+
+    # Save combined output
+    if all_combined_jobs:
+        output_dir = os.path.join(config.OUTPUT_DIR, "combined")
+        os.makedirs(output_dir, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        json_path = os.path.join(output_dir, f"all_jobs_{timestamp}.json")
+        csv_path = os.path.join(output_dir, f"all_jobs_{timestamp}.csv")
+
+        import json
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(all_combined_jobs, f, ensure_ascii=False, indent=4)
+        logger.info(f"Saved combined JSON to: {json_path}")
+
+        df = pd.DataFrame(all_combined_jobs)
+        df.to_csv(csv_path, index=False, encoding="utf-8-sig")
+        logger.info(f"Saved combined CSV to: {csv_path}")
+
+    return all_combined_jobs
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Multi-Platform Job Crawlers Unified CLI")
+    parser.add_argument(
+        "-p", "--platforms", nargs="+",
+        choices=list(PLATFORM_MAP.keys()),
+        help="Pilih satu atau beberapa platform yang akan dikumpulkan (cth: -p linkedin glints jobstreet)"
+    )
+    parser.add_argument("--all", action="store_true", help="Jalankan crawling untuk seluruh 9 platform pekerjaan sekaligus")
+    parser.add_argument("-k", "--keywords", type=str, default=config.DEFAULT_KEYWORDS, help="Kata kunci pencarian (cth: 'Business Analyst')")
+    parser.add_argument("-l", "--location", type=str, default="Jakarta", help="Lokasi pencarian (cth: 'Jakarta' atau 'Indonesia')")
+    parser.add_argument("-pg", "--pages", type=int, default=config.MAX_PAGES, help="Jumlah halaman per platform")
+    parser.add_argument("-t", "--time-filter", type=str, choices=["24h", "1w", "1m"], help="Filter waktu tayang (untuk platform yang mendukung)")
+    parser.add_argument("-d", "--details", action="store_true", help="Ambil deskripsi detail setiap pekerjaan")
+    parser.add_argument("--headful", action="store_true", help="Tampilkan jendela browser (untuk Playwright crawlers)")
+
+    args = parser.parse_args()
+
+    if args.all:
+        selected_platforms = list(PLATFORM_MAP.keys())
+    elif args.platforms:
+        selected_platforms = args.platforms
+    else:
+        parser.error("Harap tentukan minimal satu platform via -p/--platforms atau gunakan opsi --all.")
+
+    run_multi_crawler(
+        platforms=selected_platforms,
+        keywords=args.keywords,
+        location=args.location,
+        pages=args.pages,
+        details=args.details,
+        time_filter=args.time_filter,
+        headful=args.headful
+    )
+
+
+if __name__ == "__main__":
+    main()
