@@ -150,4 +150,61 @@ output/
 - **Rate Limiting & Delay**: Seluruh crawler dilengkapi dengan jeda acak (*random delay*) di antara permintaan untuk mematuhi etika scraping dan mencegah pembatasan IP oleh server target.
 - **Handling SPA & Hydration**: Platform seperti KitaLulus, Dealls, dan Jobstreet diproses menggunakan Playwright Chromium untuk memastikan seluruh elemen JavaScript dan state hydration telah ter-render sebelum ekstraksi dilakukan.
 - **Isolasi Sesi LinkedIn**: Pengisian identitas cookie login LinkedIn diisolasi secara lokal pada `auth_state.json` untuk menjaga keamanan kredensial pengguna.
-# job-posting-crawler
+
+---
+
+## 8. Web HTML Dashboard (`app.py`)
+
+Aplikasi web berbasis Flask menyediakan antarmuka visual yang modern dengan **Wise-Inspired Design System** untuk melihat dan menyaring lowongan pekerjaan terkumpul.
+
+### Cara Menjalankan Web Dashboard Secara Lokal:
+
+```bash
+python app.py
+```
+Aplikasi akan berjalan pada `http://localhost:5000`.
+
+### Fitur Utama Dashboard Web:
+- **KPI Metrics Cards**: Ringkasan total lowongan, jumlah platform aktif, top perusahaan, dan stempel waktu crawl terbaru.
+- **Filter & Search Real-time**: Pencarian kata kunci posisi/perusahaan dan penyaringan berdasarkan badge platform.
+- **Histori Daily Crawl**: Dropdown untuk memilih file riwayat hasil crawl harian terdahulu.
+- **Detail Kualifikasi Pekerjaan**: Modal pop-up interaktif untuk membaca deskripsi pekerjaan utuh dan tautan aplikasi asli.
+- **Manual Trigger Crawling**: Tombol dan modal untuk memicu eksekusi crawler baru secara asynchronous langsung dari UI browser.
+
+### Deployment di VPS (menggunakan PM2 / Systemd & Nginx):
+
+```bash
+# Menjalankan Flask Web Server di background menggunakan PM2
+pm2 start app.py --name "job-crawlers-web" --interpreter python3
+```
+
+---
+
+## 9. Pengaturan Cron Job Otomatis Harian
+
+Untuk mengumpulkan lowongan kerja secara rutin setiap hari tanpa campur tangan manual:
+
+### A. Pengaturan di Linux / VPS (`crontab`)
+
+1. Buka editor crontab pada VPS Anda:
+   ```bash
+   crontab -e
+   ```
+
+2. Tambahkan baris jadwal berikut untuk menjalankan crawler setiap hari jam 07:00 Pagi:
+   ```cron
+   0 7 * * * /bin/bash /path/to/job-posting-crawlers/run_cron.sh >/dev/null 2>&1
+   ```
+
+3. Atau Anda dapat menjalankan skrip `cron_daily.py` secara langsung:
+   ```cron
+   0 7 * * * cd /path/to/job-posting-crawlers && /usr/bin/python3 cron_daily.py
+   ```
+
+### B. Pengaturan di Windows (Task Scheduler)
+
+1. Buka **Task Scheduler** pada Windows.
+2. Pilih **Create Basic Task** -> Beri nama `JobCrawlerDailyTask`.
+3. Pilih Trigger **Daily** dan atur jam eksekusi yang diinginkan.
+4. Pada Action pilih **Start a Program**, kemudian masukkan path ke `run_cron.bat` (atau `python.exe` dengan argumen `cron_daily.py`).
+

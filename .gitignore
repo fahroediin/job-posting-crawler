@@ -36,6 +36,7 @@ output/
 
 # Logs & Temporary Files
 *.log
+logs/
 scratch/
 .idea/
 .vscode/

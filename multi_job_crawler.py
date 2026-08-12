@@ -46,8 +46,8 @@ PLATFORM_MAP = {
 }
 
 
-def run_multi_crawler(platforms, keywords, location, pages, details, time_filter=None, headful=False):
-    """Menjalankan crawler untuk daftar platform yang dipilih."""
+def run_multi_crawler(platforms, keywords, location, pages, details, time_filter=None, headful=False, progress_callback=None):
+    """Menjalankan crawler untuk daftar platform yang dipilih dengan dukungan progress callback."""
     all_combined_jobs = []
 
     logger.info("=" * 65)
@@ -59,9 +59,14 @@ def run_multi_crawler(platforms, keywords, location, pages, details, time_filter
         crawler_cls = PLATFORM_MAP.get(platform_name.lower())
         if not crawler_cls:
             logger.warning(f"Unknown platform '{platform_name}'. Skipping...")
+            if progress_callback:
+                progress_callback(platform_name, "error", 0, f"Platform '{platform_name}' tidak dikenal. Dilewati.")
             continue
 
         logger.info(f"\n>>> Running Crawler for [{platform_name.upper()}] <<<")
+        if progress_callback:
+            progress_callback(platform_name, "start", 0, f"Memulai crawling platform {platform_name.upper()}...")
+
         try:
             # Instantiate crawler
             if platform_name in ["linkedin"]:
@@ -74,29 +79,82 @@ def run_multi_crawler(platforms, keywords, location, pages, details, time_filter
             jobs = crawler.crawl(max_pages=pages, fetch_details=details)
             crawler.save_data()
             all_combined_jobs.extend(jobs)
+
+            if progress_callback:
+                progress_callback(platform_name, "success", len(jobs), f"Selesai {platform_name.upper()}: berhasil mengambil {len(jobs)} lowongan.")
+
         except Exception as err:
             logger.error(f"Error running crawler for {platform_name}: {err}")
+            if progress_callback:
+                progress_callback(platform_name, "error", 0, f"Gagal {platform_name.upper()}: {err}")
 
     logger.info("=" * 65)
     logger.info(f"ALL PLATFORMS FINISHED. Total combined jobs collected: {len(all_combined_jobs)}")
     logger.info("=" * 65)
 
-    # Save combined output
+    # Save combined output (merged & deduplicated with existing today files)
     if all_combined_jobs:
         output_dir = os.path.join(config.OUTPUT_DIR, "combined")
         os.makedirs(output_dir, exist_ok=True)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        now = datetime.now()
+        timestamp = now.strftime("%Y%m%d_%H%M%S")
+        today_str = now.strftime("%Y%m%d")
+        today_prefix = f"all_jobs_{today_str}"
+
+        # Load existing jobs from today's previous runs
+        existing_jobs = []
+        today_files = sorted(glob.glob(os.path.join(output_dir, f"{today_prefix}_*.json")), reverse=True)
+        for t_file in today_files:
+            try:
+                with open(t_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, list):
+                        existing_jobs.extend(data)
+            except Exception as e:
+                logger.warning(f"Failed to read existing today file {t_file}: {e}")
+
+        # Deduplicate jobs: new jobs first, then existing jobs from earlier today
+        seen_keys = set()
+        final_jobs = []
+
+        for job in all_combined_jobs:
+            plat = str(job.get("platform", "")).strip().lower()
+            j_id = str(job.get("job_id", "") or "").strip()
+            j_url = str(job.get("job_url", "") or "").strip()
+            j_title = str(job.get("title", "") or "").strip().lower()
+            j_comp = str(job.get("company", "") or "").strip().lower()
+
+            key = (plat, j_id if j_id else j_url if j_url else f"{j_title}_{j_comp}")
+            if key not in seen_keys and key != ("", ""):
+                seen_keys.add(key)
+                final_jobs.append(job)
+
+        for job in existing_jobs:
+            plat = str(job.get("platform", "")).strip().lower()
+            j_id = str(job.get("job_id", "") or "").strip()
+            j_url = str(job.get("job_url", "") or "").strip()
+            j_title = str(job.get("title", "") or "").strip().lower()
+            j_comp = str(job.get("company", "") or "").strip().lower()
+
+            key = (plat, j_id if j_id else j_url if j_url else f"{j_title}_{j_comp}")
+            if key not in seen_keys and key != ("", ""):
+                seen_keys.add(key)
+                final_jobs.append(job)
+
         json_path = os.path.join(output_dir, f"all_jobs_{timestamp}.json")
         csv_path = os.path.join(output_dir, f"all_jobs_{timestamp}.csv")
 
         import json
         with open(json_path, "w", encoding="utf-8") as f:
-            json.dump(all_combined_jobs, f, ensure_ascii=False, indent=4)
-        logger.info(f"Saved combined JSON to: {json_path}")
+            json.dump(final_jobs, f, ensure_ascii=False, indent=4)
+        logger.info(f"Saved combined JSON to: {json_path} (Total accumulated: {len(final_jobs)} jobs)")
 
-        df = pd.DataFrame(all_combined_jobs)
+        df = pd.DataFrame(final_jobs)
         df.to_csv(csv_path, index=False, encoding="utf-8-sig")
         logger.info(f"Saved combined CSV to: {csv_path}")
+
+        return final_jobs
 
     return all_combined_jobs
 

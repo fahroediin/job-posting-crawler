@@ -150,6 +150,7 @@ class LinkedInJobCrawler:
 
                 if title != "N/A":
                     parsed_jobs.append({
+                        "platform": "LinkedIn",
                         "job_id": job_id,
                         "title": title,
                         "company": company,
