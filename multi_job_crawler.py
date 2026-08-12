@@ -8,6 +8,7 @@ LinkedIn, Glints, Jobstreet, Indeed, Kalibrr, Dealls, KitaLulus, Karirhub Kemnak
 
 import os
 import sys
+import glob
 import argparse
 import logging
 from datetime import datetime
