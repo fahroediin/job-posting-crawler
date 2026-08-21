@@ -133,6 +133,7 @@ def api_jobs():
     search_query = request.args.get("search", "").strip().lower()
     platform_filter = request.args.get("platform", "").strip().lower()
     location_filter = request.args.get("location", "").strip().lower()
+    date_filter = request.args.get("date_filter", "all").strip().lower()
     page = int(request.args.get("page", 1))
     per_page = int(request.args.get("per_page", 12))
 
@@ -140,6 +141,8 @@ def api_jobs():
 
     # Filter logic
     filtered = []
+    today_str = datetime.now().strftime("%Y-%m-%d")
+
     for job in jobs:
         # Platform filter
         if platform_filter and platform_filter != "all":
@@ -152,6 +155,16 @@ def api_jobs():
             job_loc = str(job.get("location", "")).lower()
             if location_filter not in job_loc:
                 continue
+
+        # Date filter logic
+        if date_filter and date_filter != "all":
+            job_date = str(job.get("posted_date", "")).strip()
+            job_text = str(job.get("posted_text", "")).lower()
+
+            if date_filter in ["today", "24h", "day"]:
+                # Match today's YYYY-MM-DD date or relative time text like "2 hours ago", "1 hari", etc.
+                if job_date != today_str and not any(term in job_text for term in ["hour", "jam", "minute", "menit", "today", "hari ini"]):
+                    continue
 
         # Search query filter (matches title, company, location, or description)
         if search_query:
@@ -255,7 +268,7 @@ crawl_state = {
 }
 
 
-def async_crawl_task(platforms, keywords, location, pages, details):
+def async_crawl_task(platforms, keywords, location, pages, details, time_filter="24h"):
     global crawl_state
     with crawl_status_lock:
         crawl_state["is_running"] = True
@@ -268,8 +281,8 @@ def async_crawl_task(platforms, keywords, location, pages, details):
         crawl_state["completed_platforms_count"] = 0
         crawl_state["total_platforms_count"] = len(platforms)
         crawl_state["platform_statuses"] = {p: {"status": "pending", "jobs": 0, "message": "Menunggu giliran..."} for p in platforms}
-        crawl_state["message"] = f"Memulai crawling {len(platforms)} platform untuk '{keywords}'..."
-        crawl_state["logs"] = [f"[{crawl_state['started_at']}] Memulai crawling {len(platforms)} platform untuk '{keywords}' (Lokasi: {location})."]
+        crawl_state["message"] = f"Memulai crawling {len(platforms)} platform untuk '{keywords}' (Filter Waktu: {time_filter})..."
+        crawl_state["logs"] = [f"[{crawl_state['started_at']}] Memulai crawling {len(platforms)} platform untuk '{keywords}' (Filter Waktu: {time_filter}, Lokasi: {location})."]
 
     def progress_callback(platform_name, status, count, msg):
         global crawl_state
@@ -318,6 +331,7 @@ def async_crawl_task(platforms, keywords, location, pages, details):
             location=location,
             pages=pages,
             details=details,
+            time_filter=time_filter,
             headful=False,
             progress_callback=progress_callback
         )
@@ -353,6 +367,7 @@ def api_trigger_crawl():
     location = data.get("location", config.DEFAULT_LOCATION)
     pages = int(data.get("pages", 2))
     details = bool(data.get("details", True))
+    time_filter = data.get("time_filter", "24h")
     selected_platforms = data.get("platforms", list(PLATFORM_MAP.keys()))
 
     if not selected_platforms:
@@ -361,14 +376,14 @@ def api_trigger_crawl():
     # Start background thread
     t = threading.Thread(
         target=async_crawl_task,
-        args=(selected_platforms, keywords, location, pages, details),
+        args=(selected_platforms, keywords, location, pages, details, time_filter),
         daemon=True
     )
     t.start()
 
     return jsonify({
         "success": True,
-        "message": f"Crawling dimulai di background untuk platform: {', '.join(selected_platforms)}"
+        "message": f"Crawling dimulai di background (Filter Waktu: {time_filter}) untuk platform: {', '.join(selected_platforms)}"
     })
 
 

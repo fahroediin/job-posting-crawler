@@ -5,6 +5,7 @@
 let state = {
   currentRunFile: 'latest',
   activePlatform: 'all',
+  dateFilter: 'all',
   searchQuery: '',
   currentPage: 1,
   perPage: 12,
@@ -26,6 +27,15 @@ async function loadDashboardData() {
   await fetchRunFiles();
   await fetchStats();
   await fetchJobs();
+}
+
+function onDateFilterChange() {
+  const selectEl = document.getElementById('dateFilterSelect');
+  if (selectEl) {
+    state.dateFilter = selectEl.value;
+    state.currentPage = 1;
+    fetchJobs();
+  }
 }
 
 /**
@@ -113,6 +123,7 @@ async function fetchJobs() {
       file: state.currentRunFile,
       search: state.searchQuery,
       platform: state.activePlatform,
+      date_filter: state.dateFilter,
       page: state.currentPage,
       per_page: state.perPage
     });
@@ -373,6 +384,7 @@ async function handleStartCrawl(event) {
   const keywords = document.getElementById('crawlKeywords').value.trim();
   const location = document.getElementById('crawlLocation').value.trim();
   const pages = parseInt(document.getElementById('crawlPages').value) || 2;
+  const time_filter = (document.getElementById('crawlTimeFilter') && document.getElementById('crawlTimeFilter').value) || '24h';
   const details = document.getElementById('crawlDetails').checked;
 
   const checkedBoxes = document.querySelectorAll('input[name="crawlPlatforms"]:checked');
@@ -406,6 +418,7 @@ async function handleStartCrawl(event) {
         keywords,
         location,
         pages,
+        time_filter,
         details,
         platforms: selectedPlatforms
       })

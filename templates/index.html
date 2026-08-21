@@ -84,6 +84,11 @@
           <input type="text" id="searchInput" class="input-text" placeholder="Cari posisi, perusahaan, atau kata kunci..." oninput="debounceSearch()">
         </div>
 
+        <select id="dateFilterSelect" class="select-dropdown" onchange="onDateFilterChange()">
+          <option value="all">Semua Waktu Postingan</option>
+          <option value="today">Hari Ini / 24 Jam Terakhir</option>
+        </select>
+
         <select id="runFileSelect" class="select-dropdown" onchange="onRunFileChange()">
           <option value="latest">Crawl Terbaru (Latest)</option>
         </select>
@@ -176,10 +181,19 @@
             <input type="text" id="crawlLocation" class="input-text" value="Jakarta">
           </div>
 
-          <div class="form-group" style="display: flex; gap: 16px;">
+          <div class="form-row">
             <div style="flex: 1;">
               <label class="form-label">Jumlah Halaman Per Platform</label>
               <input type="number" id="crawlPages" class="input-text" value="2" min="1" max="10">
+            </div>
+            <div style="flex: 1;">
+              <label class="form-label">Waktu Tayang Postingan</label>
+              <select id="crawlTimeFilter" class="select-dropdown" style="width: 100%;">
+                <option value="24h" selected>24 Jam Terakhir (Hari Ini)</option>
+                <option value="1w">1 Minggu Terakhir (7 Hari)</option>
+                <option value="1m">1 Bulan Terakhir (30 Hari)</option>
+                <option value="all">Semua Waktu</option>
+              </select>
             </div>
             <div style="flex: 1; display: flex; align-items: flex-end; padding-bottom: 12px;">
               <label class="checkbox-label">
