@@ -93,7 +93,7 @@ class KupuJobCrawler:
                         location_elem = card.query_selector("div[class*='location'], span[class*='location']")
                         location = location_elem.inner_text().strip() if location_elem else self.location
 
-                        link_elem = card if card.name == "a" else card.query_selector("a[href*='/job']")
+                        link_elem = card if card.evaluate("node => node.tagName") == "A" else card.query_selector("a[href*='/job']")
                         href = link_elem.get_attribute("href") if link_elem else ""
                         job_url = f"https://www.kupu.id{href}" if href.startswith("/") else href
 

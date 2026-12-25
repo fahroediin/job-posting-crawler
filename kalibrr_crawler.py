@@ -44,6 +44,7 @@ class KalibrrCrawler:
         self.session = requests.Session()
         self.session.headers.update(config.DEFAULT_HEADERS)
         self.jobs_data = []
+        self.error = None
 
     def _clean_html(self, html_content):
         """Membersihkan tag HTML menjadi plain text."""
@@ -90,8 +91,12 @@ class KalibrrCrawler:
                 if res.status_code == 200:
                     api_data = res.json()
                     page_jobs = api_data.get("jobs", [])
+                    self.error = None
+                else:
+                    self.error = f"HTTP {res.status_code}"
             except Exception as err:
-                logger.debug(f"API fetch failed: {err}")
+                self.error = str(err)
+                logger.warning(f"API fetch failed: {err}")
 
             # 2. Fallback via __NEXT_DATA__ jika API tidak merespons
             if not page_jobs:

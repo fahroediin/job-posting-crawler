@@ -2,7 +2,7 @@
 """
 Karirhub Kemnaker Job Crawler Script (Playwright)
 -------------------------------------------------
-Script Python untuk melakukan crawling lowongan pekerjaan di Karirhub Kemnaker (siapkerja.kemnaker.go.id/app/karirhub).
+Script Python untuk melakukan crawling lowongan pekerjaan di Karirhub Kemnaker (karirhub.kemnaker.go.id).
 Menggunakan Playwright.
 """
 
@@ -14,12 +14,12 @@ import random
 import logging
 import argparse
 from datetime import datetime
-from urllib.parse import quote
 
 import pandas as pd
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 import config
+from job_filters import location_matches, title_matches
 
 # Setup Logging
 logging.basicConfig(
@@ -30,21 +30,55 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def parse_card(href, title, card_text):
+    """Mengurai satu kartu; teksnya: waktu tayang, judul, perusahaan, 'Kisaran Gaji', gaji, ..."""
+    href = href.split("?")[0]
+    title = title.strip()
+    if not href or not title:
+        return None
+
+    lines = [l.strip() for l in card_text.splitlines() if l.strip()]
+    title_idx = lines.index(title) if title in lines else -1
+    salary_idx = lines.index("Kisaran Gaji") + 1 if "Kisaran Gaji" in lines else len(lines)
+
+    return {
+        "platform": "Karirhub Kemnaker",
+        "job_id": href.split("/")[-1],
+        "title": title,
+        "company": lines[title_idx + 1] if 0 <= title_idx < len(lines) - 1 else "N/A",
+        "location": "N/A",
+        "salary": lines[salary_idx] if salary_idx < len(lines) else "N/A",
+        "posted_date": datetime.now().strftime("%Y-%m-%d"),
+        "posted_text": lines[0] if title_idx > 0 else "N/A",
+        "job_url": f"https://karirhub.kemnaker.go.id{href}" if href.startswith("/") else href,
+        "description": "N/A",
+    }
+
+
 class KarirhubCrawler:
     """Crawler class berbasis Playwright untuk Karirhub Kemnaker."""
 
-    BASE_URL = "https://siapkerja.kemnaker.go.id/app/karirhub"
+    BASE_URL = "https://karirhub.kemnaker.go.id/lowongan-dalam-negeri/lowongan"
+    CARD_LINK = "a[href*='/lowongan-dalam-negeri/lowongan/']"
+    # Pencarian situs dilindungi anti-bot, jadi crawler membaca daftar terbaru lalu menyaring judulnya
+    LIST_PAGES_PER_PAGE = 3
+    MAX_LIST_PAGES = 15
+    READ_CARDS_JS = """links => links.map(a => [
+        a.getAttribute('href') || '',
+        a.innerText,
+        (a.closest('div.text-card-foreground') || a.parentElement).innerText,
+    ])"""
 
     def __init__(self, keywords=config.DEFAULT_KEYWORDS, location="Indonesia", headless=config.PLAYWRIGHT_HEADLESS):
         self.keywords = keywords
         self.location = location
         self.headless = headless
         self.jobs_data = []
+        self.error = None
 
     def crawl(self, max_pages=config.MAX_PAGES, fetch_details=False):
         """Menjalankan Playwright untuk crawling lowongan Karirhub Kemnaker."""
-        encoded_kw = quote(self.keywords)
-        target_url = f"{self.BASE_URL}?q={encoded_kw}"
+        list_pages = min(max_pages * self.LIST_PAGES_PER_PAGE, self.MAX_LIST_PAGES)
         logger.info(f"Starting Karirhub Kemnaker crawler for '{self.keywords}' (Headless: {self.headless})...")
 
         with sync_playwright() as p:
@@ -60,84 +94,62 @@ class KarirhubCrawler:
             page.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
 
             try:
-                logger.info(f"Navigating to {target_url}...")
-                page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
-                page.wait_for_timeout(4500)
-
-                # Scroll to load dynamic items
-                for _ in range(3):
-                    page.evaluate("window.scrollBy(0, 800)")
-                    time.sleep(1.5)
-
-                card_elements = page.query_selector_all(
-                    "div[class*='card'], div[class*='vacancy'], a[href*='lowongan'], div[class*='job']"
-                )
-
-                logger.info(f"Found {len(card_elements)} potential job card elements on Karirhub.")
-
                 seen_urls = set()
-                for idx, card in enumerate(card_elements[:max_pages * 15], 1):
+                for page_num in range(1, list_pages + 1):
+                    target_url = f"{self.BASE_URL}?page={page_num}"
+                    logger.info(f"Navigating to {target_url}...")
+                    page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
                     try:
-                        title_elem = card.query_selector("h3, h2, h4, span[class*='title'], a")
-                        title = title_elem.inner_text().strip() if title_elem else ""
+                        page.wait_for_selector(self.CARD_LINK, timeout=15000)
+                    except PlaywrightTimeoutError:
+                        if page_num == 1:
+                            self.error = f"tidak ada kartu lowongan di halaman '{page.title()}'"
+                        break
 
-                        if not title or len(title) < 3 or "kemnaker" in title.lower():
+                    # Ambil semua kartu dalam satu panggilan: hydration bisa mengganti elemen di tengah pembacaan
+                    cards = page.eval_on_selector_all(self.CARD_LINK, self.READ_CARDS_JS)
+                    for job in [parse_card(*card) for card in cards]:
+                        if not job or job["job_url"] in seen_urls:
+                            continue
+                        seen_urls.add(job["job_url"])
+                        if not title_matches(job["title"], self.keywords):
                             continue
 
-                        company_elem = card.query_selector("div[class*='company'], span[class*='company'], p[class*='company']")
-                        company = company_elem.inner_text().strip() if company_elem else "N/A"
+                        # Lokasi hanya ada di halaman detail
+                        self._fill_detail(context, job, fetch_details)
+                        if job["location"] == "N/A" or location_matches(job["location"], self.location):
+                            self.jobs_data.append(job)
 
-                        location_elem = card.query_selector("div[class*='location'], span[class*='location']")
-                        location = location_elem.inner_text().strip() if location_elem else self.location
+                    time.sleep(random.uniform(config.MIN_DELAY_SEC, config.MAX_DELAY_SEC))
 
-                        link_elem = card if card.name == "a" else card.query_selector("a[href*='lowongan'], a[href*='karirhub']")
-                        href = link_elem.get_attribute("href") if link_elem else ""
-                        job_url = f"https://siapkerja.kemnaker.go.id{href}" if href.startswith("/") else href
-
-                        if not job_url or job_url in seen_urls:
-                            continue
-                        seen_urls.add(job_url)
-
-                        job_id = job_url.split("/")[-1].split("?")[0] if job_url else f"karirhub_{idx}"
-
-                        salary_elem = card.query_selector("span[class*='salary'], div[class*='salary'], span[class*='gaji']")
-                        salary = salary_elem.inner_text().strip() if salary_elem else "N/A"
-
-                        description = "N/A"
-                        if fetch_details and job_url.startswith("http"):
-                            try:
-                                logger.info(f"Fetching detail for Karirhub job ID: {job_id}...")
-                                detail_page = context.new_page()
-                                detail_page.goto(job_url, wait_until="domcontentloaded", timeout=20000)
-                                detail_page.wait_for_timeout(2000)
-                                desc_elem = detail_page.query_selector("div[class*='description'], div[class*='detail']")
-                                description = desc_elem.inner_text().strip() if desc_elem else "N/A"
-                                detail_page.close()
-                            except Exception as d_err:
-                                logger.debug(f"Error fetching Karirhub detail: {d_err}")
-
-                        self.jobs_data.append({
-                            "platform": "Karirhub Kemnaker",
-                            "job_id": job_id,
-                            "title": title,
-                            "company": company,
-                            "location": location,
-                            "salary": salary,
-                            "posted_date": datetime.now().strftime("%Y-%m-%d"),
-                            "job_url": job_url,
-                            "description": description
-                        })
-                    except Exception as parse_err:
-                        logger.debug(f"Error parsing Karirhub card #{idx}: {parse_err}")
-                        continue
+                logger.info(f"Scanned {len(seen_urls)} latest Karirhub jobs for title match '{self.keywords}'.")
 
             except Exception as e:
                 logger.error(f"Error during Karirhub Playwright execution: {e}")
+                self.error = str(e).splitlines()[0]
             finally:
                 browser.close()
 
         logger.info(f"Finished Karirhub crawling. Total jobs collected: {len(self.jobs_data)}")
         return self.jobs_data
+
+    @staticmethod
+    def _fill_detail(context, job, fetch_description):
+        """Melengkapi lokasi (dan deskripsi bila diminta) dari halaman detail lowongan."""
+        detail_page = context.new_page()
+        try:
+            detail_page.goto(job["job_url"], wait_until="domcontentloaded", timeout=20000)
+            detail_page.wait_for_selector("text=Deskripsi Pekerjaan", timeout=15000)
+            body = detail_page.inner_text("body")
+            lines = [l.strip() for l in body.splitlines() if l.strip()]
+            if job["title"] in lines[:-1]:
+                job["location"] = lines[lines.index(job["title"]) + 1]
+            if fetch_description:
+                job["description"] = body.split("Deskripsi Pekerjaan", 1)[1].split("Lihat Profil Perusahaan")[0].strip()
+        except Exception as e:
+            logger.warning(f"Error fetching Karirhub detail for {job['job_url']}: {e}")
+        finally:
+            detail_page.close()
 
     def save_data(self, output_dir=config.KARIRHUB_OUTPUT_DIR):
         """Menyimpan data ke format JSON dan CSV."""

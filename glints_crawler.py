@@ -19,6 +19,7 @@ import pandas as pd
 from playwright.sync_api import sync_playwright
 
 import config
+from job_filters import location_matches
 
 # Setup Logging
 logging.basicConfig(
@@ -39,11 +40,12 @@ class GlintsJobCrawler:
         self.location = location
         self.headless = headless
         self.jobs_data = []
+        self.error = None
 
     def crawl(self, max_pages=config.MAX_PAGES, fetch_details=False):
         """Menjalankan Playwright untuk scraping lowongan Glints."""
         encoded_kw = self.keywords.replace(" ", "%20")
-        target_url = f"{self.BASE_URL}?keyword={encoded_kw}"
+        target_url = f"{self.BASE_URL}?keyword={encoded_kw}&country=ID&locationName=All+Cities/Provinces"
         logger.info(f"Starting Glints crawler for '{self.keywords}' (Headless: {self.headless})...")
 
         with sync_playwright() as p:
@@ -74,6 +76,8 @@ class GlintsJobCrawler:
 
                 card_elements = page.query_selector_all("a[href*='/opportunities/jobs/']")
                 logger.info(f"Found {len(card_elements)} job link elements on Glints.")
+                if not card_elements:
+                    self.error = f"tidak ada kartu lowongan di halaman '{page.title()}'"
 
                 seen_urls = set()
                 for idx, card in enumerate(card_elements, 1):
@@ -95,37 +99,19 @@ class GlintsJobCrawler:
 
                         job_id = clean_href.split("/")[-1]
 
-                        # Parent container for company & location info
-                        parent = card.evaluate_handle("node => node.closest('div[class*=\"JobCard\"]') || node.parentElement")
-                        parent_elem = parent.as_element() if parent else card
+                        # Nama perusahaan, lokasi, dan gaji punya elemen sendiri di dalam kartu
+                        parent_elem = card.evaluate_handle("node => node.closest('div[class*=\"JobCard\"]') || node.parentElement").as_element()
 
-                        company = "N/A"
-                        location = self.location
-                        salary = "N/A"
+                        def card_text(selector, default):
+                            elem = parent_elem.query_selector(selector) if parent_elem else None
+                            return (elem.inner_text().strip() if elem else "") or default
 
-                        if parent_elem:
-                            full_text = parent_elem.inner_text().strip()
-                            lines = [l.strip() for l in full_text.splitlines() if l.strip()]
+                        company = card_text("a[class*='CompanyLink'], a[href*='/companies/']", "N/A")
+                        location = card_text("div[class*='CardJobLocation__LocationWrapper']", "N/A")
+                        salary = card_text("span[class*='SalaryWrapper']", "N/A")
 
-                            # Filter lines
-                            for line in lines:
-                                if title.lower() in line.lower() and len(line) < len(title) + 5:
-                                    continue  # Skip title line
-
-                                is_sal = any(curr in line for curr in ["Rp", "IDR", "$", "₫", "Gaji", "USD", "SGD"])
-                                is_work = any(wt in line for wt in ["Penuh Waktu", "Kontrak", "Magang", "Paruh Waktu", "Kerja di lokasi", "Remote", "Hybrid"])
-
-                                if is_sal:
-                                    # Strip out duplicated title if present in salary string
-                                    sal_clean = line
-                                    if title.lower() in sal_clean.lower():
-                                        sal_clean = sal_clean.lower().replace(title.lower(), "").strip()
-                                        sal_clean = line[len(line) - len(sal_clean):].strip()
-                                    salary = sal_clean if sal_clean else line
-                                elif not is_work and company == "N/A" and len(line) > 1:
-                                    company = line
-                                elif not is_sal and not is_work and ("Jakarta" in line or "Jawa" in line or "Banten" in line or "Vietnam" in line or "Indonesia" in line or "," in line):
-                                    location = line
+                        if location != "N/A" and not location_matches(location, self.location):
+                            continue
 
                         description = "N/A"
                         if fetch_details and job_url.startswith("http"):
@@ -135,20 +121,8 @@ class GlintsJobCrawler:
                                 detail_page.goto(job_url, wait_until="domcontentloaded", timeout=20000)
                                 detail_page.wait_for_timeout(2500)
 
-                                # Extract Company from Detail Page if missing/unclean
-                                comp_elem = detail_page.query_selector("a[href*='/companies/'], div[class*='Company'], h2[class*='Company']")
-                                if comp_elem:
-                                    comp_text = comp_elem.inner_text().strip()
-                                    if comp_text and "Lowongan" not in comp_text:
-                                        company = comp_text.split("\n")[-1]
-
-                                # Extract Salary from Detail Page
-                                sal_elem = detail_page.query_selector("div[class*='Salary'], span[class*='Salary']")
-                                if sal_elem and sal_elem.inner_text().strip():
-                                    salary = sal_elem.inner_text().strip()
-
                                 # Extract Description from Detail Page
-                                desc_elem = detail_page.query_selector("div[class*='OpportunityDetail'], div[class*='JobDescription'], div[class*='TabContent'], main section")
+                                desc_elem = detail_page.query_selector("div[class*='JobDescriptionContainer'], div[class*='JobDescription'], div[class*='TabContent'], main section")
                                 if desc_elem:
                                     description = desc_elem.inner_text().strip()
 
@@ -176,6 +150,7 @@ class GlintsJobCrawler:
 
             except Exception as e:
                 logger.error(f"Error during Glints Playwright execution: {e}")
+                self.error = str(e).splitlines()[0]
             finally:
                 browser.close()
 

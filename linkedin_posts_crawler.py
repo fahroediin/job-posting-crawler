@@ -47,6 +47,7 @@ class LinkedInUserPostsCrawler:
         self.headless = headless
         self.state_file = state_file
         self.posts_data = []
+        self.error = None
 
     @staticmethod
     def interactive_login(state_file=STATE_FILE):
@@ -142,9 +143,10 @@ class LinkedInUserPostsCrawler:
                         logger.warning(f"Goto warning on {target_url}: {goto_err}")
                         continue
 
-                    if "login" in page.url or "signup" in page.url or "checkpoint" in page.url:
-                        logger.warning(f"Redirected to auth wall on {target_url}.")
-                        continue
+                    if any(wall in page.url for wall in ("login", "signup", "checkpoint", "authwall")):
+                        self.error = "sesi LinkedIn ditolak; login ulang dengan: python linkedin_posts_crawler.py --login"
+                        logger.error(f"Redirected to auth wall on {target_url}: {self.error}")
+                        return self.posts_data
                     
                     # Check if post cards exist on this candidate URL
                     card_count = page.locator("div.feed-shared-update-v2, div.occludable-update, div[data-urn*='activity'], div.update-outlet").count()
@@ -258,7 +260,7 @@ class LinkedInUserPostsCrawler:
 
                 # Post URL
                 link_elem = elem.query_selector("a.app-aware-link[href*='activity'], a[href*='urn:li:activity']")
-                post_url = link_elem.get_attribute("href").split("?")[0] if link_elem and "href" in link_elem.attrs else f"https://www.linkedin.com/in/{self.username}"
+                post_url = link_elem.get_attribute("href").split("?")[0] if link_elem else f"https://www.linkedin.com/in/{self.username}"
 
                 # Media URLs (Images/Videos)
                 media_elems = elem.query_selector_all("img.ivm-view-attr__img--centered, img.feed-shared-image__image")
@@ -337,6 +339,8 @@ def main():
     )
     crawler.crawl(max_scrolls=args.scrolls)
     crawler.save_data(output_dir=args.output_dir)
+    if crawler.error:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

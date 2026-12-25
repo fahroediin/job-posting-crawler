@@ -20,6 +20,7 @@ import pandas as pd
 from playwright.sync_api import sync_playwright
 
 import config
+from job_filters import title_matches
 
 # Setup Logging
 logging.basicConfig(
@@ -30,16 +31,48 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def parse_card_text(text, default_location="N/A"):
+    """Mengurai teks kartu: judul, perusahaan, [Dipromosikan], lokasi, pendidikan, gaji, waktu tayang."""
+    lines = [l.replace("\xa0", " ").strip() for l in text.splitlines() if l.strip()]
+    if not lines:
+        return None
+
+    promoted = "Dipromosikan" in lines
+    lines = [l for l in lines if l != "Dipromosikan"]
+    salary = next((l for l in lines[2:] if l.startswith("Rp") or "Dinegosiasikan" in l), "N/A")
+    last = lines[-1]
+    has_posted = len(lines) > 3 and last != salary and not last.startswith("Minimal")
+
+    return {
+        "title": lines[0],
+        "company": lines[1] if len(lines) > 1 else "N/A",
+        "location": lines[2] if len(lines) > 2 else default_location,
+        "salary": salary,
+        "posted_text": last if has_posted else "N/A",
+        "promoted": promoted,
+    }
+
+
 class KitaLulusCrawler:
     """Crawler class berbasis Playwright untuk KitaLulus."""
 
     BASE_URL = "https://www.kitalulus.com/lowongan"
+    IS_RECOMMENDATION_JS = """link => {
+        const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        while (texts.nextNode()) {
+            if (texts.currentNode.textContent.trim() === 'Mungkin Kamu Tertarik') {
+                return !!(texts.currentNode.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING);
+            }
+        }
+        return false;
+    }"""
 
     def __init__(self, keywords=config.DEFAULT_KEYWORDS, location="Jakarta", headless=config.PLAYWRIGHT_HEADLESS):
         self.keywords = keywords
         self.location = location
         self.headless = headless
         self.jobs_data = []
+        self.error = None
 
     def crawl(self, max_pages=config.MAX_PAGES, fetch_details=False):
         """Menjalankan Playwright untuk scraping lowongan KitaLulus."""
@@ -72,6 +105,11 @@ class KitaLulusCrawler:
                     time.sleep(1.2)
 
                 job_links = page.query_selector_all("a[href*='/lowongan/detail/']")
+                if not job_links:
+                    self.error = f"tidak ada kartu lowongan di halaman '{page.title()}'"
+
+                # Buang lowongan di bagian rekomendasi ("Mungkin Kamu Tertarik"): bukan hasil pencarian
+                job_links = [a for a in job_links if not a.evaluate(self.IS_RECOMMENDATION_JS)]
                 logger.info(f"Found {len(job_links)} job links on KitaLulus.")
 
                 seen_urls = set()
@@ -90,23 +128,12 @@ class KitaLulusCrawler:
 
                         job_id = clean_href.split("/")[-1]
 
-                        full_text = a.inner_text().strip()
-                        lines = [l.strip() for l in full_text.splitlines() if l.strip()]
-
-                        if not lines:
+                        card = parse_card_text(a.inner_text(), self.location)
+                        if not card:
                             continue
-
-                        title = lines[0]
-                        company = lines[1] if len(lines) > 1 else "N/A"
-                        location = lines[2] if len(lines) > 2 else self.location
-                        salary = "N/A"
-                        posted_text = "N/A"
-
-                        for line in lines[1:]:
-                            if "Rp" in line or "Dapat Dinegosiasikan" in line or "Gaji" in line:
-                                salary = line
-                            elif "Terakhir diperbarui" in line or "hari yang lalu" in line or "jam yang lalu" in line:
-                                posted_text = line
+                        # Iklan berbayar ikut tampil walau tidak sesuai kata kunci
+                        if card["promoted"] and not title_matches(card["title"], self.keywords):
+                            continue
 
                         description = "N/A"
                         if fetch_details and job_url.startswith("http"):
@@ -132,12 +159,12 @@ class KitaLulusCrawler:
                         self.jobs_data.append({
                             "platform": "KitaLulus",
                             "job_id": job_id,
-                            "title": title,
-                            "company": company,
-                            "location": location,
-                            "salary": salary,
+                            "title": card["title"],
+                            "company": card["company"],
+                            "location": card["location"],
+                            "salary": card["salary"],
                             "posted_date": datetime.now().strftime("%Y-%m-%d"),
-                            "posted_text": posted_text,
+                            "posted_text": card["posted_text"],
                             "job_url": job_url,
                             "description": description
                         })
@@ -147,6 +174,7 @@ class KitaLulusCrawler:
 
             except Exception as e:
                 logger.error(f"Error during KitaLulus Playwright execution: {e}")
+                self.error = str(e).splitlines()[0]
             finally:
                 browser.close()
 

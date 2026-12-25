@@ -53,6 +53,7 @@ class LinkedInJobCrawler:
         self.target_date = target_date  # Format YYYY-MM-DD
         self.session = requests.Session()
         self.jobs_data = []
+        self.error = None
 
     def _get_random_headers(self):
         """Menghasilkan header HTTP dengan User-Agent acak."""
@@ -91,16 +92,20 @@ class LinkedInJobCrawler:
                 response = self.session.get(self.BASE_SEARCH_URL, params=params, headers=headers, timeout=config.DEFAULT_TIMEOUT_SEC)
                 
                 if response.status_code == 429:
+                    self.error = "HTTP 429, dibatasi LinkedIn"
                     logger.warning("HTTP 429 Too Many Requests detected. Pausing for 15 seconds...")
                     time.sleep(15)
                     continue
                 
                 if response.status_code != 200:
+                    self.error = f"HTTP {response.status_code}"
                     logger.error(f"Failed to fetch job list. Status code: {response.status_code}")
                     return []
 
+                self.error = None
                 return self._parse_job_cards(response.text)
             except requests.RequestException as e:
+                self.error = str(e)
                 logger.warning(f"Attempt {attempt} failed: {e}")
                 if attempt < retries:
                     time.sleep(3)

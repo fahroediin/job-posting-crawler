@@ -30,6 +30,22 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def parse_card_text(text, default_location="N/A"):
+    """Mengurai teks kartu: judul, perusahaan, tipe kerja, lokasi, pengalaman, gaji."""
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    if len(lines) < 3:
+        return None
+
+    return {
+        "title": lines[0],
+        "company": lines[1],
+        "work_type": lines[2],
+        "location": next((l for l in lines[3:] if "•" in l), default_location),
+        "experience": next((l for l in lines[3:] if l.startswith("Min.")), "N/A"),
+        "salary": next((l for l in lines[3:] if l.startswith("Rp") or "Negotiable" in l), "N/A"),
+    }
+
+
 class DeallsJobCrawler:
     """Crawler class berbasis Playwright untuk lowongan pekerjaan di Dealls."""
 
@@ -40,6 +56,7 @@ class DeallsJobCrawler:
         self.location = location
         self.headless = headless
         self.jobs_data = []
+        self.error = None
 
     def crawl(self, max_pages=config.MAX_PAGES, fetch_details=False):
         """Menjalankan Playwright untuk scraping Dealls."""
@@ -71,56 +88,67 @@ class DeallsJobCrawler:
                     page.evaluate("window.scrollBy(0, 800)")
                     time.sleep(1.2)
 
-                body_text = page.inner_text("body")
-                lines = [l.strip() for l in body_text.splitlines() if l.strip()]
+                # Tautan detail berpola /loker/<posisi>~<perusahaan>
+                cards = page.query_selector_all("a[href*='/loker/'][href*='~']")
+                logger.info(f"Found {len(cards)} job cards on Dealls.")
+                if not cards:
+                    self.error = f"tidak ada kartu lowongan di halaman '{page.title()}'"
 
-                seen_titles = set()
-                i = 0
-                while i < len(lines) - 4:
-                    line = lines[i]
-
-                    # Check if line + 2 contains work type (Penuh waktu, Kontrak, Magang)
-                    if i + 2 < len(lines) and any(wt in lines[i+2] for wt in ["Penuh waktu", "Kontrak", "Magang", "Paruh waktu"]):
-                        title = line
-                        company = lines[i+1] if i+1 < len(lines) else "N/A"
-                        work_type = lines[i+2]
-                        location = lines[i+3] if i+3 < len(lines) else self.location
-                        exp = lines[i+4] if i+4 < len(lines) else "N/A"
-                        salary = lines[i+5] if i+5 < len(lines) and ("Rp" in lines[i+5] or "Negotiable" in lines[i+5]) else "N/A"
-
-                        unique_key = f"{title}_{company}"
-                        if unique_key in seen_titles:
-                            i += 1
+                seen_ids = set()
+                for idx, card_elem in enumerate(cards, 1):
+                    try:
+                        href = (card_elem.get_attribute("href") or "").split("?")[0]
+                        job_id = href.rstrip("/").split("/")[-1]
+                        card = parse_card_text(card_elem.inner_text(), self.location)
+                        if not card or job_id in seen_ids:
                             continue
-                        seen_titles.add(unique_key)
+                        seen_ids.add(job_id)
 
-                        job_id = f"dealls_{len(self.jobs_data)+1}"
-                        job_url = target_url
-
-                        description = f"Job Title: {title}\nCompany: {company}\nWork Type: {work_type}\nLocation: {location}\nExperience: {exp}\nSalary: {salary}"
+                        job_url = f"https://dealls.com{href}" if href.startswith("/") else href
+                        description = (
+                            f"Job Title: {card['title']}\nCompany: {card['company']}\nWork Type: {card['work_type']}\n"
+                            f"Location: {card['location']}\nExperience: {card['experience']}\nSalary: {card['salary']}"
+                        )
+                        if fetch_details:
+                            description = self._fetch_detail(context, job_url) or description
 
                         self.jobs_data.append({
                             "platform": "Dealls",
                             "job_id": job_id,
-                            "title": title,
-                            "company": company,
-                            "location": location,
-                            "salary": salary,
+                            "title": card["title"],
+                            "company": card["company"],
+                            "location": card["location"],
+                            "salary": card["salary"],
                             "posted_date": datetime.now().strftime("%Y-%m-%d"),
                             "job_url": job_url,
                             "description": description
                         })
-                        i += 5
-                    else:
-                        i += 1
+                    except Exception as parse_err:
+                        logger.warning(f"Error parsing Dealls card #{idx}: {parse_err}")
 
             except Exception as e:
                 logger.error(f"Error during Dealls Playwright execution: {e}")
+                self.error = str(e).splitlines()[0]
             finally:
                 browser.close()
 
         logger.info(f"Finished Dealls crawling. Total jobs collected: {len(self.jobs_data)}")
         return self.jobs_data
+
+    def _fetch_detail(self, context, job_url):
+        """Mengambil deskripsi lengkap dari halaman detail; None bila gagal."""
+        detail_page = context.new_page()
+        try:
+            detail_page.goto(job_url, wait_until="domcontentloaded", timeout=20000)
+            detail_page.wait_for_timeout(2500)
+            body = detail_page.inner_text("body")
+            if "Deskripsi Pekerjaan" in body:
+                return body.split("Deskripsi Pekerjaan", 1)[1].strip()
+        except Exception as e:
+            logger.warning(f"Error fetching Dealls detail for {job_url}: {e}")
+        finally:
+            detail_page.close()
+        return None
 
     def save_data(self, output_dir=config.DEALLS_OUTPUT_DIR):
         """Menyimpan data ke JSON dan CSV."""
