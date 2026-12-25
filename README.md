@@ -1,6 +1,6 @@
 # Multi-Platform Job & Content Crawlers Suite
 
-Multi-Platform Job & Content Crawlers Suite merupakan infrastruktur otomasi data berbasis Python yang dirancang untuk mengekstrak, menstrukturkan, dan mengumpulkan informasi lowongan pekerjaan dari 9 platform portal kerja utama di Indonesia, serta artikel/postingan profil pengguna LinkedIn.
+Multi-Platform Job & Content Crawlers Suite merupakan infrastruktur otomasi data berbasis Python yang dirancang untuk mengekstrak, menstrukturkan, dan mengumpulkan informasi lowongan pekerjaan dari 7 platform portal kerja aktif di Indonesia (2 lainnya dinonaktifkan sementara), serta artikel/postingan profil pengguna LinkedIn.
 
 Sistem ini menggabungkan pendekatan pencarian statis berbasis HTTP berkecepatan tinggi dengan headless browser automation (**Playwright Chromium**) untuk menangani aplikasi berbasis Single Page Application (SPA), dynamic rendering (React/Next.js), serta proteksi pengaman platform.
 
@@ -10,14 +10,20 @@ Sistem ini menggabungkan pendekatan pencarian statis berbasis HTTP berkecepatan 
 
 1. **LinkedIn Jobs**: Mendukung penyaringan rentang waktu pencarian (24 jam terakhir, 1 minggu, dll.) dan ekstraksi deskripsi kualifikasi pekerjaan secara utuh.
 2. **Glints**: Ekstraksi kartu lowongan, informasi lokasi, struktur gaji yang telah dibersihkan, serta detail persyaratan pekerjaan.
-3. **Jobstreet (SEEK)**: Mengombinasikan parsing halaman publik cepat dengan ekstraksi deskripsi kualifikasi bebas elemen navigasi menggunakan Playwright context reuse.
-4. **Indeed**: Penarikan daftar lowongan pekerjaan dan detail per entri perusahaan.
+3. **Jobstreet (SEEK)**: Halaman daftar dan detail dimuat lewat Playwright (permintaan HTTP biasa dibalas 403).
+4. **Indeed** (nonaktif): Diblokir verifikasi Cloudflare.
 5. **Kalibrr**: Ekstraksi lowongan berbasis platform rekrutmen teknologi.
 6. **Dealls**: Penggunaan parameter pencarian spesifik `?searchJob=` untuk pencarian akurat posisi target dan segmentasi tipe kerja.
 7. **KitaLulus**: Ekstraksi berkinerja tinggi pada platform berbasis React SPA menggunakan eksekusi DOM Playwright.
-8. **Karirhub Kemnaker**: Penarikan data portal resmi Kementerian Ketenagakerjaan Republik Indonesia.
-9. **Kupu**: Scraper lowongan pekerjaan berbasis aplikasi dan platform web Kupu.
+8. **Karirhub Kemnaker**: Pencarian situs dilindungi anti-bot, jadi crawler memindai daftar lowongan terbaru (3 halaman daftar per nilai `-pg`, maksimal 15) lalu mencocokkan judulnya dengan kata kunci.
+9. **Kupu** (nonaktif): Situs kupu.id sedang tidak dapat diakses.
 10. **LinkedIn User Posts**: Crawler khusus untuk mengambil riwayat postingan pada profil pengguna LinkedIn spesifik dengan manajemen sesi terotentikasi.
+
+---
+
+Platform nonaktif diatur di `DISABLED_PLATFORMS` pada `config.py`; hapus barisnya untuk mengaktifkan lagi.
+
+Di akhir eksekusi, setiap platform dilaporkan sebagai `success`, `empty` (berjalan, tidak ada lowongan yang cocok), `error`, atau `disabled`.
 
 ---
 
@@ -69,7 +75,7 @@ Skrip `multi_job_crawler.py` bertindak sebagai CLI master untuk mengordinasikan 
 - `-k`, `--keywords`: Kata kunci posisi atau keahlian yang dicari (Default: `"Business Analyst"`).
 - `-l`, `--location`: Lokasi geografis target (Default: `"Jakarta"`).
 - `-p`, `--platforms`: Daftar nama platform spesifik yang ingin dijalankan (`linkedin`, `glints`, `jobstreet`, `indeed`, `kalibrr`, `dealls`, `kitalulus`, `karirhub`, `kupu`).
-- `--all`: Menjalankan crawling secara serentak pada seluruh 9 platform.
+- `--all`: Menjalankan crawling pada seluruh platform aktif.
 - `-pg`, `--pages`: Jumlah halaman atau kedalaman batch yang akan diambil per platform.
 - `-d`, `--details`: Mengaktifkan penarikan deskripsi kualifikasi lengkap untuk setiap lowongan.
 - `-o`, `--output-dir`: Direktori kustom penyimpanan data hasil penggabungan.
@@ -81,7 +87,7 @@ Skrip `multi_job_crawler.py` bertindak sebagai CLI master untuk mengordinasikan 
    python multi_job_crawler.py -p glints jobstreet kitalulus -k "Business Analyst" -l "Jakarta" -pg 2
    ```
 
-2. **Jalankan Seluruh 9 Platform Sekaligus dengan Detail Pekerjaan:**
+2. **Jalankan Seluruh Platform Aktif Sekaligus dengan Detail Pekerjaan:**
    ```bash
    python multi_job_crawler.py --all -k "Software Engineer" -l "Indonesia" -pg 2 -d
    ```

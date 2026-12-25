@@ -311,6 +311,16 @@ def async_crawl_task(platforms, keywords, location, pages, details, time_filter=
                     "timestamp": ts
                 }
                 crawl_state["message"] = f"[{platform_name.upper()}] Selesai ({count} lowongan). Total sejauh ini: {crawl_state['jobs_crawled']}."
+            elif status == "empty":
+                icon = "[KOSONG]"
+                crawl_state["completed_platforms_count"] += 1
+                crawl_state["platform_statuses"][p_name] = {
+                    "status": "empty",
+                    "jobs": 0,
+                    "message": "Selesai: tidak ada lowongan yang cocok",
+                    "timestamp": ts
+                }
+                crawl_state["message"] = f"[{platform_name.upper()}] Selesai, tidak ada lowongan yang cocok."
             elif status == "error":
                 icon = "[ERROR]"
                 crawl_state["completed_platforms_count"] += 1

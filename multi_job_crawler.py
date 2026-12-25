@@ -9,6 +9,7 @@ LinkedIn, Glints, Jobstreet, Indeed, Kalibrr, Dealls, KitaLulus, Karirhub Kemnak
 import os
 import sys
 import glob
+import json
 import argparse
 import logging
 from datetime import datetime
@@ -34,7 +35,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-PLATFORM_MAP = {
+ALL_PLATFORMS = {
     "linkedin": LinkedInJobCrawler,
     "glints": GlintsJobCrawler,
     "jobstreet": JobstreetCrawler,
@@ -46,10 +47,14 @@ PLATFORM_MAP = {
     "kupu": KupuJobCrawler
 }
 
+# Hanya platform aktif; dipakai juga oleh app.py dan cron_daily.py
+PLATFORM_MAP = {name: cls for name, cls in ALL_PLATFORMS.items() if name not in config.DISABLED_PLATFORMS}
+
 
 def run_multi_crawler(platforms, keywords, location, pages, details, time_filter=None, headful=False, progress_callback=None):
     """Menjalankan crawler untuk daftar platform yang dipilih dengan dukungan progress callback."""
     all_combined_jobs = []
+    summary = []
 
     logger.info("=" * 65)
     logger.info(f"STARTING MULTI-PLATFORM JOB CRAWLER FOR: {', '.join(p.upper() for p in platforms)}")
@@ -57,6 +62,14 @@ def run_multi_crawler(platforms, keywords, location, pages, details, time_filter
     logger.info("=" * 65)
 
     for platform_name in platforms:
+        disabled_reason = config.DISABLED_PLATFORMS.get(platform_name.lower())
+        if disabled_reason:
+            logger.warning(f"Platform '{platform_name}' dinonaktifkan: {disabled_reason}. Dilewati.")
+            summary.append((platform_name, "disabled", 0, disabled_reason))
+            if progress_callback:
+                progress_callback(platform_name, "error", 0, f"{platform_name.upper()} dinonaktifkan: {disabled_reason}")
+            continue
+
         crawler_cls = PLATFORM_MAP.get(platform_name.lower())
         if not crawler_cls:
             logger.warning(f"Unknown platform '{platform_name}'. Skipping...")
@@ -81,16 +94,28 @@ def run_multi_crawler(platforms, keywords, location, pages, details, time_filter
             crawler.save_data()
             all_combined_jobs.extend(jobs)
 
+            # Crawler menangkap error-nya sendiri, jadi 0 lowongan perlu dibedakan dari kegagalan
+            error = getattr(crawler, "error", None)
+            if jobs:
+                status, msg = "success", f"Selesai {platform_name.upper()}: berhasil mengambil {len(jobs)} lowongan."
+            elif error:
+                status, msg = "error", f"Gagal {platform_name.upper()}: {error}"
+            else:
+                status, msg = "empty", f"Selesai {platform_name.upper()}: tidak ada lowongan yang cocok."
+            summary.append((platform_name, status, len(jobs), error or ""))
             if progress_callback:
-                progress_callback(platform_name, "success", len(jobs), f"Selesai {platform_name.upper()}: berhasil mengambil {len(jobs)} lowongan.")
+                progress_callback(platform_name, status, len(jobs), msg)
 
         except Exception as err:
             logger.error(f"Error running crawler for {platform_name}: {err}")
+            summary.append((platform_name, "error", 0, str(err).splitlines()[0] if str(err) else type(err).__name__))
             if progress_callback:
                 progress_callback(platform_name, "error", 0, f"Gagal {platform_name.upper()}: {err}")
 
     logger.info("=" * 65)
     logger.info(f"ALL PLATFORMS FINISHED. Total combined jobs collected: {len(all_combined_jobs)}")
+    for name, status, count, note in summary:
+        logger.info(f"  {name:<10} {status:<9} {count:>4}  {note}")
     logger.info("=" * 65)
 
     # Save combined output (merged & deduplicated with existing today files)
@@ -146,7 +171,6 @@ def run_multi_crawler(platforms, keywords, location, pages, details, time_filter
         json_path = os.path.join(output_dir, f"all_jobs_{timestamp}.json")
         csv_path = os.path.join(output_dir, f"all_jobs_{timestamp}.csv")
 
-        import json
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(final_jobs, f, ensure_ascii=False, indent=4)
         logger.info(f"Saved combined JSON to: {json_path} (Total accumulated: {len(final_jobs)} jobs)")
@@ -164,10 +188,10 @@ def main():
     parser = argparse.ArgumentParser(description="Multi-Platform Job Crawlers Unified CLI")
     parser.add_argument(
         "-p", "--platforms", nargs="+",
-        choices=list(PLATFORM_MAP.keys()),
+        choices=list(ALL_PLATFORMS.keys()),
         help="Pilih satu atau beberapa platform yang akan dikumpulkan (cth: -p linkedin glints jobstreet)"
     )
-    parser.add_argument("--all", action="store_true", help="Jalankan crawling untuk seluruh 9 platform pekerjaan sekaligus")
+    parser.add_argument("--all", action="store_true", help="Jalankan crawling untuk seluruh platform aktif sekaligus")
     parser.add_argument("-k", "--keywords", type=str, default=config.DEFAULT_KEYWORDS, help="Kata kunci pencarian (cth: 'Business Analyst')")
     parser.add_argument("-l", "--location", type=str, default="Jakarta", help="Lokasi pencarian (cth: 'Jakarta' atau 'Indonesia')")
     parser.add_argument("-pg", "--pages", type=int, default=config.MAX_PAGES, help="Jumlah halaman per platform")

@@ -535,6 +535,10 @@ function updateCrawlingUIState(stateObj) {
         badgeBg = 'background: var(--primary-pale); color: var(--positive-deep); border: 1px solid var(--primary-neutral);';
         statusTag = `[${pInfo.jobs} job]`;
         labelText = `${p.toUpperCase()} ${statusTag}`;
+      } else if (pInfo.status === 'empty') {
+        badgeBg = 'background: var(--canvas); color: var(--ink); border: 1px solid rgba(14,15,12,0.2);';
+        statusTag = '[Kosong]';
+        labelText = `${p.toUpperCase()} ${statusTag}`;
       } else if (pInfo.status === 'error') {
         badgeBg = 'background: #fde8e8; color: var(--negative); border: 1px solid #f8b4b4;';
         statusTag = '[Error]';

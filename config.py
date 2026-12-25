@@ -52,6 +52,12 @@ PLAYWRIGHT_HEADLESS = True
 MAX_SCROLLS = 10
 SCROLL_PAUSE_SEC = 3.0
 
+# Platform yang dinonaktifkan sementara (nama -> alasan). Hapus barisnya untuk mengaktifkan lagi.
+DISABLED_PLATFORMS = {
+    "indeed": "diblokir verifikasi Cloudflare (dicek 2026-12-25)",
+    "kupu": "situs kupu.id mati: sertifikat kedaluwarsa dan server 502 (dicek 2026-12-25)",
+}
+
 # Output Settings
 SAVE_JSON = True
 SAVE_CSV = True
